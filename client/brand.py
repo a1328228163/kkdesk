@@ -100,6 +100,58 @@ def patch_text(root, settings, lite=False):
         "flutter/lib/desktop/pages/desktop_setting_page.dart": [
             ("launchUrlString('https://rustdesk.com');", 'launchUrlString(kKkWebsite);'),
         ],
+        "flutter/lib/desktop/pages/file_manager_page.dart": [
+            (
+                '    final items = SelectedItems(isLocal: false);\n'
+                '    for (var file in details.files) {',
+                '    final items = SelectedItems(isLocal: true);\n'
+                '    for (var file in details.files) {',
+            ),
+            (
+                '    final otherSideData = model.localController.directoryData();\n'
+                '    model.remoteController.sendFiles(items, otherSideData);',
+                '    final destination = model.remoteController.directoryData();\n'
+                '    if (destination.directory.path.isEmpty) return;\n'
+                '    model.localController.sendFiles(items, destination);',
+            ),
+            (
+                "                    MenuButton(\n                      tooltip: translate('Create Folder'),",
+                "                    if (!isLocal && !isWeb)\n"
+                "                      MenuButton(\n"
+                "                        tooltip: '对方桌面',\n"
+                "                        onPressed: () async {\n"
+                "                          if (!await controller.openRemoteDesktop()) {\n"
+                "                            showToast('未找到对方的桌面目录');\n"
+                "                          }\n"
+                "                        },\n"
+                "                        child: const Icon(Icons.desktop_windows_outlined, size: 16),\n"
+                "                        color: Theme.of(context).cardColor,\n"
+                "                        hoverColor: Theme.of(context).hoverColor,\n"
+                "                      ),\n"
+                "                    MenuButton(\n                      tooltip: translate('Create Folder'),",
+            ),
+        ],
+        "flutter/lib/models/file_model.dart": [
+            (
+                '    var opened = await tryOpenReadyDirs();',
+                '    var opened = await tryOpenReadyDirs();\n'
+                '    if (opened && !isLocal && !isWeb && savedDir.isEmpty) {\n'
+                '      await openRemoteDesktop();\n'
+                '    }',
+            ),
+            (
+                '  void goToHomeDirectory() {',
+                '  Future<bool> openRemoteDesktop() async {\n'
+                '    if (isLocal || homePath.isEmpty) return false;\n'
+                '    final windows = options.value.isWindows;\n'
+                '    final parts = homePath.split(RegExp(r"[\\\\/]"));\n'
+                '    final base = parts.lastWhere((part) => part.isNotEmpty, orElse: () => "");\n'
+                '    if (base.toLowerCase() == "desktop") return openDirectory(homePath);\n'
+                '    return openDirectory(PathUtil.join(homePath, "Desktop", windows));\n'
+                '  }\n\n'
+                '  void goToHomeDirectory() {',
+            ),
+        ],
         "flutter/lib/desktop/widgets/tabbar_widget.dart": [
             ('                              "RustDesk",', '                              kKkProductName,'),
         ],

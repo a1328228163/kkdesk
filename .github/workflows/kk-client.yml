@@ -6,7 +6,7 @@ name: Build KK Remote clients
       edition:
         description: Client build to run
         type: choice
-        options: [standard, windows-lite]
+        options: [standard, windows-lite, windows-standard]
         default: standard
 permissions:
   contents: read
@@ -230,7 +230,7 @@ jobs:
       env:
         BUILD_PACKAGE: ./SignOutput/rustdesk-1.5.5-x86_64.exe
         SIGNED_PACKAGE: ''
-      run: python kk-overlay/client/package.py kk-remote-1.5.5-windows-x64${{ inputs.edition == 'windows-lite' && '-lite' || '' }}.exe
+      run: python kk-overlay/client/package.py kk-remote-${{ inputs.edition == 'windows-standard' && '1.5.5-kk2' || '1.5.5' }}-windows-x64${{ inputs.edition == 'windows-lite' && '-lite' || '' }}.exe
     - name: Upload KK package
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
@@ -239,7 +239,7 @@ jobs:
         if-no-files-found: error
         retention-days: 3
   build-for-macOS:
-    if: ${{ inputs.edition != 'windows-lite' }}
+    if: ${{ inputs.edition == 'standard' }}
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs:
@@ -485,7 +485,7 @@ jobs:
         if-no-files-found: error
         retention-days: 3
   build-rustdesk-android:
-    if: ${{ inputs.edition != 'windows-lite' }}
+    if: ${{ inputs.edition == 'standard' }}
     needs:
     - generate-bridge
     name: build rustdesk android apk ${{ matrix.job.target }}
@@ -617,7 +617,7 @@ jobs:
         name: librustdesk.so.${{ matrix.job.target }}
         path: ./target/${{ matrix.job.target }}/release/liblibrustdesk.so
   build-rustdesk-android-universal:
-    if: ${{ inputs.edition != 'windows-lite' }}
+    if: ${{ inputs.edition == 'standard' }}
     needs:
     - build-rustdesk-android
     name: build rustdesk android universal apk
