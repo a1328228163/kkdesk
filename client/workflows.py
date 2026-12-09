@@ -17,6 +17,9 @@ JOBS = (
     'generate-bridge', 'build-RustDeskTempTopMostWindow', 'build-for-windows-flutter',
     'build-for-macOS', 'build-rustdesk-android', 'build-rustdesk-android-universal',
 )
+WINDOWS_LITE = "${{ inputs.edition == 'windows-lite' && '--lite' || '' }}"
+WINDOWS_SUFFIX = "${{ inputs.edition == 'windows-lite' && '-lite' || '' }}"
+WINDOWS_RELEASE = "${{ inputs.edition == 'windows-standard' && '1.5.5-kk2' || '1.5.5' }}"
 
 
 class Loader(yaml.SafeLoader):
@@ -60,9 +63,31 @@ def artifact(platform, source, signed_source=''):
          'env': {'BUILD_PACKAGE': source, 'SIGNED_PACKAGE': signed_source},
          'run': f'python kk-overlay/client/package.py kk-remote-1.5.5-{platform}'},
         {'name': 'Upload KK package', 'uses': UPLOAD,
-         'with': {'name': f'kk-remote-{platform}', 'path': 'kk-artifact/',
-                  'if-no-files-found': 'error', 'retention-days': 3}},
+         'with': {'name': f'kk-remote-{platform}', 'path': 'kk-artifact/', 'if-no-files-found': 'error', 'retention-days': 3}},
     ]
+
+
+def apply_windows_editions(jobs):
+    windows = jobs['build-for-windows-flutter']
+    for step in windows['steps']:
+        if step.get('name') == 'Configure KK branding and servers':
+            step['run'] = step['run'].replace('client/brand.py .\n', f'client/brand.py . {WINDOWS_LITE}\n')
+        if step.get('name') == 'Build self-extracted executable':
+            step.setdefault('env', {})['KK_EDITION'] = '${{ inputs.edition }}'
+            step['run'] = step['run'].replace(
+                'pushd ./libs/portable\n',
+                'exe=rustdesk.exe\n'
+                'if [[ "$KK_EDITION" == "windows-lite" ]]; then\n'
+                '  exe=kkremotelite.exe\n'
+                '  mv "./rustdesk/rustdesk.exe" "./rustdesk/$exe"\n'
+                'fi\n'
+                'pushd ./libs/portable\n',
+            ).replace('../../rustdesk/rustdesk.exe', '"../../rustdesk/$exe"')
+    for name in JOBS[3:]:
+        jobs[name]['if'] = "${{ inputs.edition == 'standard' }}"
+    package, upload = windows['steps'][-2:]
+    package['run'] = f'python kk-overlay/client/package.py kk-remote-{WINDOWS_RELEASE}-windows-x64{WINDOWS_SUFFIX}.exe'
+    upload['with']['name'] = f'kk-remote-windows-x64{WINDOWS_SUFFIX}.exe'
 
 
 def android_maven_mirror():
@@ -182,7 +207,14 @@ def build_workflow(document):
     jobs[mac]['steps'].extend(artifact(f'macos-{arch}.dmg', 'rustdesk-1.5.5-${{ matrix.job.arch }}.dmg'))
     jobs[universal]['steps'].extend(artifact('android-universal.apk', 'signed-apk/rustdesk-1.5.5-universal.apk',
                                             '${{ steps.sign-rustdesk.outputs.signedReleaseFile }}'))
-    return {'name': 'Build KK Remote clients', 'on': {'workflow_dispatch': {}},
+    apply_windows_editions(jobs)
+    trigger = {'workflow_dispatch': {'inputs': {'edition': {
+        'description': 'Client build to run',
+        'type': 'choice',
+        'options': ['standard', 'windows-lite', 'windows-standard'],
+        'default': 'standard',
+    }}}}
+    return {'name': 'Build KK Remote clients', 'on': trigger,
             'permissions': {'contents': 'read'}, 'env': env, 'jobs': jobs}
 
 
