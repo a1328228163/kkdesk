@@ -700,6 +700,13 @@ jobs:
       with:
         name: librustdesk.so.i686-linux-android
         path: ./flutter/android/app/src/main/jniLibs/x86
+    - name: Use the Maven Central mirror for Android packaging
+      shell: bash
+      run: "mkdir -p \"$HOME/.gradle/init.d\"\ncat > \"$HOME/.gradle/init.d/kk-maven-central.gradle\" <<'GRADLE'\nimport org.gradle.api.artifacts.repositories.MavenArtifactRepository\n\
+        \ndef useMirror = { repo ->\n    if (repo instanceof MavenArtifactRepository &&\n        repo.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) {\n\
+        \        repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')\n    }\n}\n\ngradle.beforeSettings { settings ->\n    settings.pluginManagement.repositories.all(useMirror)\n\
+        \    settings.dependencyResolutionManagement.repositories.all(useMirror)\n}\ngradle.allprojects { project ->\n    project.repositories.all(useMirror)\n  \
+        \  project.buildscript.repositories.all(useMirror)\n}\nGRADLE\n"
     - name: Build rustdesk
       shell: bash
       env:

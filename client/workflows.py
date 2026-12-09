@@ -2,6 +2,7 @@
 
 import argparse
 import re
+from copy import deepcopy
 from pathlib import Path
 
 import yaml
@@ -64,6 +65,67 @@ def artifact(platform, source, signed_source=''):
     ]
 
 
+def android_maven_mirror():
+    return {
+        'name': 'Use the Maven Central mirror for Android packaging',
+        'shell': 'bash',
+        'run': """mkdir -p "$HOME/.gradle/init.d"
+cat > "$HOME/.gradle/init.d/kk-maven-central.gradle" <<'GRADLE'
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def useMirror = { repo ->
+    if (repo instanceof MavenArtifactRepository &&
+        repo.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) {
+        repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+    }
+}
+
+gradle.beforeSettings { settings ->
+    settings.pluginManagement.repositories.all(useMirror)
+    settings.dependencyResolutionManagement.repositories.all(useMirror)
+}
+gradle.allprojects { project ->
+    project.repositories.all(useMirror)
+    project.buildscript.repositories.all(useMirror)
+}
+GRADLE
+""",
+    }
+
+
+def android_recovery_workflow(build):
+    job = deepcopy(build['jobs']['build-rustdesk-android-universal'])
+    job.pop('needs')
+    job['steps'] = [
+        step for step in job['steps']
+        if step.get('name') not in ('Free Disk Space (Ubuntu)', 'Install dependencies')
+    ]
+    job['steps'].insert(0, {
+        'uses': 'actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00',
+        'with': {'distribution': 'temurin', 'java-version': '17'},
+    })
+    for step in job['steps']:
+        if step.get('uses', '').startswith('actions/download-artifact@'):
+            step['with'].update({
+                'run-id': '${{ inputs.native-run-id }}',
+                'github-token': '${{ github.token }}',
+            })
+        if step.get('name') == 'Build rustdesk':
+            step.pop('env')
+            step['run'] = step['run'].removeprefix('export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH\n')
+    return {
+        'name': 'Package KK Remote Android from an existing build',
+        'on': {'workflow_dispatch': {'inputs': {'native-run-id': {
+            'description': 'Run ID containing the compatible Rust libraries and Flutter bridge',
+            'type': 'string',
+            'required': True,
+        }}}},
+        'permissions': {'actions': 'read', 'contents': 'read'},
+        'env': build['env'],
+        'jobs': {'package-android': job},
+    }
+
+
 def build_workflow(document):
     env = document['env']
     env.update({'UPLOAD_ARTIFACT': 'true', 'PUBLISH_UPDATE_METADATA': 'false'})
@@ -97,6 +159,8 @@ def build_workflow(document):
                 step['with']['doNotCache'] = True
             if 'vcpkg-cache' in step.get('env', {}).get('VCPKG_BINARY_SOURCES', ''):
                 step['env']['VCPKG_BINARY_SOURCES'] = 'clear'
+            if name == universal and step_name == 'Build rustdesk':
+                steps.append(android_maven_mirror())
             steps.append(step)
             if step.get('uses', '').startswith('actions/checkout@'):
                 checkout_source(step)
@@ -145,6 +209,10 @@ def main():
         output = ROOT / '.github/workflows' / target
         output.write_text(f'# Generated from RustDesk {REVISION} by client/workflows.py.\n'
                           + yaml.safe_dump(document, sort_keys=False, allow_unicode=True, width=160))
+        if source == 'flutter-build.yml':
+            recovery = ROOT / '.github/workflows/kk-android-package.yml'
+            recovery.write_text(f'# Generated from RustDesk {REVISION} by client/workflows.py.\n'
+                                + yaml.safe_dump(android_recovery_workflow(document), sort_keys=False, width=160))
 
 
 if __name__ == '__main__':

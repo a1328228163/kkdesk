@@ -1,0 +1,180 @@
+# Generated from RustDesk c8fcee54fa301850cbe22190e0c2dc38ba4f67bf by client/workflows.py.
+name: Package KK Remote Android from an existing build
+'on':
+  workflow_dispatch:
+    inputs:
+      native-run-id:
+        description: Run ID containing the compatible Rust libraries and Flutter bridge
+        type: string
+        required: true
+permissions:
+  actions: read
+  contents: read
+env:
+  SCITER_RUST_VERSION: '1.75'
+  RUST_VERSION: '1.75'
+  MAC_RUST_VERSION: '1.81'
+  CARGO_NDK_VERSION: 3.1.2
+  SCITER_ARMV7_CMAKE_VERSION: 3.29.7
+  SCITER_NASM_DEBVERSION: 2.15.05-1
+  LLVM_VERSION: 15.0.6
+  FLUTTER_VERSION: 3.24.5
+  ANDROID_FLUTTER_VERSION: 3.24.5
+  FLUTTER_WINDOWS_ARM_VERSION: 3.44.9
+  FLUTTER_MACOS_ARM_VERSION: 3.44.9
+  FLUTTER_RISCV64_VERSION: 3.44.9
+  FLUTTER_RISCV64_SHA256: a9120fa4a01048bdef438ddc3a2d4b7389662ea98a95db86eeaf10382bc4efcb
+  FLUTTER_RISCV64_ENGINE: 5a2a6a42cce67f965cf540fcecf616faca624aa1
+  FLUTTER_RISCV64_ENGINE_SHA256: a305a700a3edc91511beae6d8e7f48b7bde43ae36dcfc43aadf302ea8b1b7b18
+  FLUTTER_ELINUX_VERSION: 3.16.9
+  VCPKG_BINARY_SOURCES: clear;x-gha,readwrite
+  VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  VCPKG_CMAKE_VERSION: 4.3.0
+  ARMV7_VCPKG_COMMIT_ID: 6f29f12e82a8293156836ad81cc9bf5af41fe836
+  VERSION: 1.5.5
+  NDK_VERSION: r28c
+  ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+  MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+  UPLOAD_ARTIFACT: 'true'
+  PUBLISH_UPDATE_METADATA: 'false'
+jobs:
+  package-android:
+    name: build rustdesk android universal apk
+    runs-on: ubuntu-24.04
+    env:
+      reltype: release
+      x86_target: ''
+      suffix: ''
+    steps:
+    - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00
+      with:
+        distribution: temurin
+        java-version: '17'
+    - name: Checkout source code
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        persist-credentials: false
+        submodules: recursive
+        repository: rustdesk/rustdesk
+        ref: c8fcee54fa301850cbe22190e0c2dc38ba4f67bf
+    - name: Checkout KK branding
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: kk-overlay
+        persist-credentials: false
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: '3.12'
+    - name: Configure KK branding and servers
+      shell: bash
+      env:
+        RUSTDESK_SERVER_KEY: ${{ secrets.RUSTDESK_SERVER_KEY }}
+        RUSTDESK_ID_SERVER: ${{ secrets.RUSTDESK_ID_SERVER }}
+        RUSTDESK_RELAY_SERVER: ${{ secrets.RUSTDESK_RELAY_SERVER }}
+        RUSTDESK_API_URL: ${{ secrets.RUSTDESK_API_URL }}
+      run: 'python -m pip install Pillow==11.3.0
+
+        python kk-overlay/client/brand.py .
+
+        '
+    - name: Install flutter
+      uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+      with:
+        channel: stable
+        flutter-version: ${{ env.ANDROID_FLUTTER_VERSION }}
+    - name: Patch flutter
+      run: "cd $(dirname $(dirname $(which flutter)))\nif [[ \"3.24.5\" == ${{env.ANDROID_FLUTTER_VERSION}} ]]; then\n  git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff\n\
+        fi\n"
+    - name: Get Flutter packages (lockfile enforced)
+      working-directory: flutter
+      run: flutter pub get --enforce-lockfile
+    - name: Restore bridge files
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: bridge-artifact
+        path: ./
+        run-id: ${{ inputs.native-run-id }}
+        github-token: ${{ github.token }}
+    - name: Download Rustdesk library from Artifacts
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: librustdesk.so.aarch64-linux-android
+        path: ./flutter/android/app/src/main/jniLibs/arm64-v8a
+        run-id: ${{ inputs.native-run-id }}
+        github-token: ${{ github.token }}
+    - name: Download Rustdesk library from Artifacts
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: librustdesk.so.armv7-linux-androideabi
+        path: ./flutter/android/app/src/main/jniLibs/armeabi-v7a
+        run-id: ${{ inputs.native-run-id }}
+        github-token: ${{ github.token }}
+    - name: Download Rustdesk library from Artifacts
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: librustdesk.so.x86_64-linux-android
+        path: ./flutter/android/app/src/main/jniLibs/x86_64
+        run-id: ${{ inputs.native-run-id }}
+        github-token: ${{ github.token }}
+    - name: Download Rustdesk library from Artifacts
+      if: ${{ env.reltype == 'debug' }}
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: librustdesk.so.i686-linux-android
+        path: ./flutter/android/app/src/main/jniLibs/x86
+        run-id: ${{ inputs.native-run-id }}
+        github-token: ${{ github.token }}
+    - name: Use the Maven Central mirror for Android packaging
+      shell: bash
+      run: "mkdir -p \"$HOME/.gradle/init.d\"\ncat > \"$HOME/.gradle/init.d/kk-maven-central.gradle\" <<'GRADLE'\nimport org.gradle.api.artifacts.repositories.MavenArtifactRepository\n\
+        \ndef useMirror = { repo ->\n    if (repo instanceof MavenArtifactRepository &&\n        repo.url.host in ['repo.maven.apache.org', 'repo1.maven.org']) {\n\
+        \        repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')\n    }\n}\n\ngradle.beforeSettings { settings ->\n    settings.pluginManagement.repositories.all(useMirror)\n\
+        \    settings.dependencyResolutionManagement.repositories.all(useMirror)\n}\ngradle.allprojects { project ->\n    project.repositories.all(useMirror)\n  \
+        \  project.buildscript.repositories.all(useMirror)\n}\nGRADLE\n"
+    - name: Build rustdesk
+      shell: bash
+      run: "# Increase Gradle JVM memory for CI builds\nsed -i \"s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g\" ./flutter/android/gradle.properties\n\
+        # temporary use debug sign config\nsed -i \"s/signingConfigs.release/signingConfigs.debug/g\" ./flutter/android/app/build.gradle\nmv ./flutter/android/app/src/main/jniLibs/arm64-v8a/liblibrustdesk.so\
+        \ ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so\ncp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so\
+        \ ./flutter/android/app/src/main/jniLibs/arm64-v8a/\nmv ./flutter/android/app/src/main/jniLibs/armeabi-v7a/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/librustdesk.so\n\
+        cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/\n\
+        mv ./flutter/android/app/src/main/jniLibs/x86_64/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/x86_64/librustdesk.so\ncp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so\
+        \ ./flutter/android/app/src/main/jniLibs/x86_64/\nif [ \"${{ env.reltype }}\" = \"debug\" ]; then\n  mv ./flutter/android/app/src/main/jniLibs/x86/liblibrustdesk.so\
+        \ ./flutter/android/app/src/main/jniLibs/x86/librustdesk.so\n  cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/i686-linux-android/libc++_shared.so\
+        \ ./flutter/android/app/src/main/jniLibs/x86/\nfi\n# build flutter\npushd flutter\nflutter build apk \"--${{ env.reltype }}\" --target-platform android-arm64,android-arm,android-x64${{\
+        \ env.x86_target }}\npopd\nmkdir -p signed-apk\nmv ./flutter/build/app/outputs/flutter-apk/app-${{ env.reltype }}.apk signed-apk/rustdesk-${{ env.VERSION\
+        \ }}-universal${{ env.suffix }}.apk\n"
+    - name: Setup sign tool version variable
+      shell: bash
+      run: 'BUILD_TOOL_VERSION=$(ls /usr/local/lib/android/sdk/build-tools/ | tail -n 1)
+
+        echo "ANDROID_SIGN_TOOL_VERSION=$BUILD_TOOL_VERSION" >> $GITHUB_ENV
+
+        echo Last build tool version is: $BUILD_TOOL_VERSION
+
+        '
+    - uses: r0adkll/sign-android-release@349ebdef58775b1e0d8099458af0816dc79b6407
+      name: Sign app APK
+      if: env.ANDROID_SIGNING_KEY != null
+      id: sign-rustdesk
+      with:
+        releaseDirectory: ./signed-apk
+        signingKeyBase64: ${{ secrets.ANDROID_SIGNING_KEY }}
+        alias: ${{ secrets.ANDROID_ALIAS }}
+        keyStorePassword: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+        keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      env:
+        BUILD_TOOLS_VERSION: ${{ env.ANDROID_SIGN_TOOL_VERSION }}
+    - name: Package KK download
+      shell: bash
+      env:
+        BUILD_PACKAGE: signed-apk/rustdesk-1.5.5-universal.apk
+        SIGNED_PACKAGE: ${{ steps.sign-rustdesk.outputs.signedReleaseFile }}
+      run: python kk-overlay/client/package.py kk-remote-1.5.5-android-universal.apk
+    - name: Upload KK package
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: kk-remote-android-universal.apk
+        path: kk-artifact/
+        if-no-files-found: error
+        retention-days: 3
