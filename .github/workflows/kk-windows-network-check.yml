@@ -1,0 +1,63 @@
+name: Diagnose KK Windows registration
+
+on:
+  push:
+    branches: [diagnose-windows-network]
+
+permissions: {}
+
+jobs:
+  diagnose:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - name: Check the KK server from Windows
+        shell: pwsh
+        run: |
+          $server = '182.42.125.227'
+          foreach ($port in 21115..21117) {
+            $tcp = [Net.Sockets.TcpClient]::new()
+            try {
+              $reachable = $tcp.ConnectAsync($server, $port).Wait(5000)
+              Write-Output "TCP ${port}: $reachable"
+            } catch {
+              Write-Output "TCP ${port}: unavailable"
+            } finally {
+              $tcp.Dispose()
+            }
+          }
+          $id = [Text.Encoding]::ASCII.GetBytes('KKWindowsProbe')
+          [byte[]]$message = @(0x32, ($id.Length + 2), 0x0a, $id.Length) + $id
+          $udp = [Net.Sockets.UdpClient]::new()
+          try {
+            $udp.Client.ReceiveTimeout = 5000
+            $udp.Connect($server, 21116)
+            [void]$udp.Send($message, $message.Length)
+            $peer = [Net.IPEndPoint]::new([Net.IPAddress]::Any, 0)
+            $reply = $udp.Receive([ref]$peer)
+            Write-Output "UDP 21116 registration reply: $([Convert]::ToHexString($reply))"
+          } catch [Net.Sockets.SocketException] {
+            Write-Output "UDP 21116 registration: $($_.Exception.SocketErrorCode)"
+          } finally {
+            $udp.Dispose()
+          }
+      - name: Launch the published Windows build
+        shell: pwsh
+        run: |
+          $filename = 'kk-remote-1.5.5-windows-x64.exe'
+          $exe = Join-Path $env:RUNNER_TEMP $filename
+          $url = "https://oa.auto-pe.com/kk-remote/downloads/$filename"
+          curl.exe --fail --location --retry 1 --max-time 100 --silent --show-error --output $exe $url
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the published build' }
+          $expected = 'cf36d0c1e8a5b4c241a0efb29f22ad68c0072e24cc5a804e4db196cd3b9efa32'
+          if ((Get-FileHash -Path $exe -Algorithm SHA256).Hash -ine $expected) {
+            throw 'The published file changed'
+          }
+          Start-Process $exe
+          Start-Sleep -Seconds 30
+          $logDir = Join-Path $env:APPDATA 'RustDesk\log'
+          Get-Process -Name rustdesk -ErrorAction SilentlyContinue | Select-Object ProcessName,Id
+          $logs = Get-ChildItem $logDir -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue
+          if (!$logs) { Write-Output 'No client log was created in the runner profile.' }
+          $logs | Select-String -Pattern 'start (udp|tcp)|rendezvous mediator|register_pk|Latency|timed out|10054|10060|mismatch' |
+            Select-Object -Last 35 | ForEach-Object { $_.Line }
