@@ -13,5 +13,5 @@ shutil.copyfile('LICENCE', destination.parent / 'LICENCE')
 with destination.open('rb') as package:
     digest = hashlib.file_digest(package, 'sha256').hexdigest()
 destination.with_name(destination.name + '.sha256').write_text(
-    f'{digest}  {destination.name}\n', encoding='ascii'
+    f'{digest}  {destination.name}\n', encoding='ascii', newline='\n'
 )
