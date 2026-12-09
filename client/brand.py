@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw, ImageOps
 NAME = "KK远程工具"
 WEBSITE = "https://auto-pe.com/"
 VERSION = "1.5.5"
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def replace_once(source, before, after):
@@ -23,7 +24,8 @@ def replace_once(source, before, after):
     return source.replace(before, after, 1)
 
 
-def patch_text(root, settings):
+def patch_text(root, settings, lite=False):
+    name = NAME + ('精简版' if lite else '')
     network_defaults = "\n".join(
         f"        ({json.dumps(key)}, {json.dumps(value)})," for key, value in settings.items()
     )
@@ -47,7 +49,7 @@ def patch_text(root, settings):
         "src/flutter.rs": [
             (
                 'let name = crate::platform::wide_string(&crate::get_app_name());',
-                f'let name = crate::platform::wide_string("{NAME}");',
+                f'let name = crate::platform::wide_string("{name}");',
             ),
         ],
         "src/lang.rs": [
@@ -62,7 +64,7 @@ def patch_text(root, settings):
         "flutter/lib/consts.dart": [
             (
                 'const String kOptionViewStyle = "view_style";',
-                f"const kKkProductName = '{NAME}';\n"
+                f"const kKkProductName = '{name}';\n"
                 f"const kKkWebsite = '{WEBSITE}';\n"
                 f"const kKkDownloads = '{api_url}/downloads/';\n\n"
                 'const String kOptionViewStyle = "view_style";',
@@ -112,11 +114,11 @@ def patch_text(root, settings):
         ],
         "flutter/windows/runner/main.cpp": [
             ('std::wstring app_name = L"RustDesk";',
-             'std::wstring app_name = L"' + NAME.encode("unicode_escape").decode("ascii") + '";'),
+             'std::wstring app_name = L"' + name.encode("unicode_escape").decode("ascii") + '";'),
         ],
         "flutter/windows/runner/Runner.rc": [
-            ('"FileDescription", "RustDesk Remote Desktop"', f'"FileDescription", "{NAME}"'),
-            ('"ProductName", "RustDesk"', f'"ProductName", "{NAME}"'),
+            ('"FileDescription", "RustDesk Remote Desktop"', f'"FileDescription", "{name}"'),
+            ('"ProductName", "RustDesk"', f'"ProductName", "{name}"'),
         ],
         "flutter/macos/Runner/Info.plist": [
             ('\t<key>CFBundleName</key>\n\t<string>$(PRODUCT_NAME)</string>',
@@ -137,6 +139,20 @@ def patch_text(root, settings):
             ('applicationId "com.carriez.flutter_hbb"', 'applicationId "com.autope.kkremote"'),
         ],
     }
+    if lite:
+        edits['libs/hbb_common/src/config.rs'] = [
+            ('pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());',
+             'pub static ref APP_NAME: RwLock<String> = RwLock::new("KKRemoteLite".to_owned());'),
+        ]
+        edits['libs/portable/src/main.rs'] = [
+            ('    let _child = cmd.spawn();',
+             '    let _child = cmd.spawn();\n'
+             '    #[cfg(windows)]\n'
+             '    if _child.is_ok() && exe.is_file() {\n'
+             '        kk_startup::register(&exe);\n'
+             '    }'),
+            ('mod ui;', 'mod ui;\n#[cfg(windows)]\nmod kk_startup;'),
+        ]
     staged = {}
     for relative, replacements in edits.items():
         path = root / relative
@@ -152,11 +168,26 @@ def patch_text(root, settings):
     for path, content in staged.items():
         path.write_bytes(content)
 
+    lite_settings = ''
+    if lite:
+        lite_settings = (
+            '    config::HARD_SETTINGS.write().unwrap().extend([\n'
+            '        ("conn-type", "incoming"), ("disable-installation", "Y"),\n'
+            '        ("disable-settings", "Y"), ("disable-account", "Y"), ("disable-ab", "Y"),\n'
+            '    ].into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())));\n'
+        )
+        (root / 'libs/portable/src/kk_startup.rs').write_bytes(
+            Path(__file__).with_name('kk_startup.rs').read_bytes()
+        )
     (root / 'src/kk_deployment.rs').write_text(
         '{\n'
         '    config::OVERWRITE_SETTINGS.write().unwrap().extend([\n'
         f'{network_defaults}\n'
         '    ].into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())));\n'
+        '    config::DEFAULT_SETTINGS.write().unwrap().extend([\n'
+        '        ("enable-clipboard", "Y"), ("enable-file-transfer", "Y"),\n'
+        '    ].into_iter().map(|(key, value)| (key.to_owned(), value.to_owned())));\n'
+        f'{lite_settings}'
         '    config::BUILTIN_SETTINGS.write().unwrap().insert(\n'
         '        "hide-server-settings".to_owned(),\n'
         '        "Y".to_owned(),\n'
@@ -223,16 +254,19 @@ def main():
     parser = argparse.ArgumentParser(description=f"Apply KK branding to RustDesk {VERSION}")
     parser.add_argument("source", type=Path)
     parser.add_argument("--logo", type=Path, default=Path(__file__).with_name('logo.png'))
+    parser.add_argument("--lite", action="store_true", help="Build the Windows incoming-only edition")
     args = parser.parse_args()
     root = args.source.resolve()
     if f'version = "{VERSION}"' not in (root / "Cargo.toml").read_text(encoding="utf-8"):
         parser.error(f"The source tree must be RustDesk {VERSION}")
     settings = {
-        "custom-rendezvous-server": os.environ.get("RUSTDESK_ID_SERVER", "").strip(),
-        "relay-server": os.environ.get("RUSTDESK_RELAY_SERVER", "").strip(),
-        "api-server": os.environ.get("RUSTDESK_API_URL", "").strip().rstrip("/"),
+        "custom-rendezvous-server": os.environ.get("RUSTDESK_ID_SERVER", "182.42.125.227").strip(),
+        "relay-server": os.environ.get("RUSTDESK_RELAY_SERVER", "182.42.125.227:21117").strip(),
+        "api-server": os.environ.get("RUSTDESK_API_URL", "https://oa.auto-pe.com/kk-remote").strip().rstrip("/"),
         "key": os.environ.get("RUSTDESK_SERVER_KEY", "").strip(),
     }
+    if not settings['key']:
+        settings['key'] = (PROJECT_ROOT / 'server/rustdesk-server.pub').read_text(encoding='ascii').strip()
     for key in ("custom-rendezvous-server", "relay-server"):
         if not re.fullmatch(r"[a-zA-Z0-9.\-:\[\]]+", settings[key]):
             parser.error(f"Invalid server address: {key}")
@@ -243,7 +277,15 @@ def main():
         parser.error("RUSTDESK_API_URL must be an HTTPS URL")
     if not re.fullmatch(r"[A-Za-z0-9+/]{43}=", settings["key"]):
         parser.error("RUSTDESK_SERVER_KEY must contain the server's Ed25519 public key")
-    patch_text(root, settings)
+    if args.lite:
+        settings.update({
+            'verification-method': 'use-temporary-password',
+            'temporary-password-length': '8',
+            'approve-mode': 'both',
+            'allow-only-conn-window-open': 'Y',
+            'allow-hide-cm': 'N',
+        })
+    patch_text(root, settings, args.lite)
     write_icons(root, args.logo)
     print(f"Applied KK branding to {root}")
 

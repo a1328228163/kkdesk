@@ -1,7 +1,13 @@
 # Generated from RustDesk c8fcee54fa301850cbe22190e0c2dc38ba4f67bf by client/workflows.py.
 name: Build KK Remote clients
 'on':
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: Client build to run
+        type: choice
+        options: [standard, windows-lite]
+        default: standard
 permissions:
   contents: read
 env:
@@ -91,7 +97,7 @@ jobs:
         RUSTDESK_API_URL: ${{ secrets.RUSTDESK_API_URL }}
       run: 'python -m pip install Pillow==11.3.0
 
-        python kk-overlay/client/brand.py .
+        python kk-overlay/client/brand.py . ${{ inputs.edition == 'windows-lite' && '--lite' || '' }}
 
         '
     - name: Restore bridge files
@@ -206,35 +212,36 @@ jobs:
     - name: Build self-extracted executable
       shell: bash
       if: env.UPLOAD_ARTIFACT == 'true'
-      run: 'sed -i ''/dpiAware/d'' res/manifest.xml
-
+      env:
+        KK_EDITION: ${{ inputs.edition }}
+      run: |
+        sed -i '/dpiAware/d' res/manifest.xml
+        exe=rustdesk.exe
+        if [[ "$KK_EDITION" == "windows-lite" ]]; then
+          exe=kkremotelite.exe
+          mv "./rustdesk/rustdesk.exe" "./rustdesk/$exe"
+        fi
         pushd ./libs/portable
-
         pip3 install -r requirements.txt
-
-        python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
-
+        python3 ./generate.py -f ../../rustdesk/ -o . -e "../../rustdesk/$exe"
         popd
-
         mkdir -p ./SignOutput
-
         mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
-
-        '
     - name: Package KK download
       shell: bash
       env:
         BUILD_PACKAGE: ./SignOutput/rustdesk-1.5.5-x86_64.exe
         SIGNED_PACKAGE: ''
-      run: python kk-overlay/client/package.py kk-remote-1.5.5-windows-x64.exe
+      run: python kk-overlay/client/package.py kk-remote-1.5.5-windows-x64${{ inputs.edition == 'windows-lite' && '-lite' || '' }}.exe
     - name: Upload KK package
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
-        name: kk-remote-windows-x64.exe
+        name: kk-remote-windows-x64${{ inputs.edition == 'windows-lite' && '-lite' || '' }}.exe
         path: kk-artifact/
         if-no-files-found: error
         retention-days: 3
   build-for-macOS:
+    if: ${{ inputs.edition != 'windows-lite' }}
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs:
@@ -480,6 +487,7 @@ jobs:
         if-no-files-found: error
         retention-days: 3
   build-rustdesk-android:
+    if: ${{ inputs.edition != 'windows-lite' }}
     needs:
     - generate-bridge
     name: build rustdesk android apk ${{ matrix.job.target }}
@@ -611,6 +619,7 @@ jobs:
         name: librustdesk.so.${{ matrix.job.target }}
         path: ./target/${{ matrix.job.target }}/release/liblibrustdesk.so
   build-rustdesk-android-universal:
+    if: ${{ inputs.edition != 'windows-lite' }}
     needs:
     - build-rustdesk-android
     name: build rustdesk android universal apk
