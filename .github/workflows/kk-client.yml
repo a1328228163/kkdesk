@@ -423,6 +423,17 @@ jobs:
         \ = \\\"[0-9]*.[0-9]*\\\"/osx_minimum_system_version = \\\"${MIN_MACOS_VERSION}\\\"/\" Cargo.toml\n  sed -i -e \"s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET\
         \ = ${MIN_MACOS_VERSION};/\" flutter/macos/Runner.xcodeproj/project.pbxproj\n  echo \"MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}\" >> \"$GITHUB_ENV\"\n\
         fi\n./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.job.extra-build-args }}\n"
+    - name: Seal the macOS test bundle
+      shell: bash
+      run: 'app=flutter/build/macos/Build/Products/Release/RustDesk.app
+
+        codesign --force --sign - "$app/Contents/MacOS/service"
+
+        codesign --force --sign - --preserve-metadata=entitlements,requirements,flags,runtime "$app"
+
+        codesign --verify --deep --strict "$app"
+
+        '
     - name: create unsigned dmg
       if: env.UPLOAD_ARTIFACT == 'true'
       run: 'CREATE_DMG="$(command -v create-dmg)"

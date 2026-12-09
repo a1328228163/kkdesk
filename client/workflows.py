@@ -101,6 +101,15 @@ def build_workflow(document):
             if step.get('uses', '').startswith('actions/checkout@'):
                 checkout_source(step)
                 steps.extend(branding_steps())
+            if name == mac and step_name == 'Build rustdesk':
+                steps.append({
+                    'name': 'Seal the macOS test bundle',
+                    'shell': 'bash',
+                    'run': 'app=flutter/build/macos/Build/Products/Release/RustDesk.app\n'
+                           'codesign --force --sign - "$app/Contents/MacOS/service"\n'
+                           'codesign --force --sign - --preserve-metadata=entitlements,requirements,flags,runtime "$app"\n'
+                           'codesign --verify --deep --strict "$app"\n',
+                })
             if step_name == end_steps.get(name):
                 break
         jobs[name]['steps'] = steps
