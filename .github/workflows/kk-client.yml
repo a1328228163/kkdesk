@@ -1,0 +1,740 @@
+# Generated from RustDesk c8fcee54fa301850cbe22190e0c2dc38ba4f67bf by client/workflows.py.
+name: Build KK Remote clients
+'on':
+  workflow_dispatch: {}
+permissions:
+  contents: read
+env:
+  SCITER_RUST_VERSION: '1.75'
+  RUST_VERSION: '1.75'
+  MAC_RUST_VERSION: '1.81'
+  CARGO_NDK_VERSION: 3.1.2
+  SCITER_ARMV7_CMAKE_VERSION: 3.29.7
+  SCITER_NASM_DEBVERSION: 2.15.05-1
+  LLVM_VERSION: 15.0.6
+  FLUTTER_VERSION: 3.24.5
+  ANDROID_FLUTTER_VERSION: 3.24.5
+  FLUTTER_WINDOWS_ARM_VERSION: 3.44.9
+  FLUTTER_MACOS_ARM_VERSION: 3.44.9
+  FLUTTER_RISCV64_VERSION: 3.44.9
+  FLUTTER_RISCV64_SHA256: a9120fa4a01048bdef438ddc3a2d4b7389662ea98a95db86eeaf10382bc4efcb
+  FLUTTER_RISCV64_ENGINE: 5a2a6a42cce67f965cf540fcecf616faca624aa1
+  FLUTTER_RISCV64_ENGINE_SHA256: a305a700a3edc91511beae6d8e7f48b7bde43ae36dcfc43aadf302ea8b1b7b18
+  FLUTTER_ELINUX_VERSION: 3.16.9
+  VCPKG_BINARY_SOURCES: clear;x-gha,readwrite
+  VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  VCPKG_CMAKE_VERSION: 4.3.0
+  ARMV7_VCPKG_COMMIT_ID: 6f29f12e82a8293156836ad81cc9bf5af41fe836
+  VERSION: 1.5.5
+  NDK_VERSION: r28c
+  ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+  MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+  UPLOAD_ARTIFACT: 'true'
+  PUBLISH_UPDATE_METADATA: 'false'
+jobs:
+  generate-bridge:
+    uses: ./.github/workflows/kk-bridge.yml
+    with:
+      use-cache: false
+  build-RustDeskTempTopMostWindow:
+    uses: ./.github/workflows/kk-windows-helper.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+        - target: windows-2022
+          platform: x64
+    with:
+      upload-artifact: true
+      target: ${{ matrix.job.target }}
+      configuration: Release
+      platform: ${{ matrix.job.platform }}
+      target_version: Windows10
+  build-for-windows-flutter:
+    name: ${{ matrix.job.target }}
+    needs:
+    - build-RustDeskTempTopMostWindow
+    - generate-bridge
+    runs-on: ${{ matrix.job.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+        - target: x86_64-pc-windows-msvc
+          os: windows-2022
+          arch: x86_64
+          flutter-arch: x64
+          vcpkg-triplet: x64-windows-static
+          build-args: --vram
+    steps:
+    - name: Checkout source code
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        persist-credentials: false
+        submodules: recursive
+        repository: rustdesk/rustdesk
+        ref: c8fcee54fa301850cbe22190e0c2dc38ba4f67bf
+    - name: Checkout KK branding
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: kk-overlay
+        persist-credentials: false
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: '3.12'
+    - name: Configure KK branding and servers
+      shell: bash
+      env:
+        RUSTDESK_SERVER_KEY: ${{ secrets.RUSTDESK_SERVER_KEY }}
+        RUSTDESK_ID_SERVER: ${{ secrets.RUSTDESK_ID_SERVER }}
+        RUSTDESK_RELAY_SERVER: ${{ secrets.RUSTDESK_RELAY_SERVER }}
+        RUSTDESK_API_URL: ${{ secrets.RUSTDESK_API_URL }}
+      run: 'python -m pip install Pillow==11.3.0
+
+        python kk-overlay/client/brand.py .
+
+        '
+    - name: Restore bridge files
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: ${{ matrix.job.arch == 'aarch64' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
+        path: ./
+    - name: Install LLVM and Clang
+      uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+      with:
+        version: ${{ env.LLVM_VERSION }}
+    - name: Install flutter
+      id: flutter
+      uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+      with:
+        channel: stable
+        flutter-version: ${{ matrix.job.arch == 'aarch64' && env.FLUTTER_WINDOWS_ARM_VERSION || env.FLUTTER_VERSION }}
+        architecture: x64
+    - name: Force arm64 Dart SDK + engine
+      if: ${{ matrix.job.arch == 'aarch64' }}
+      run: "$flutterRoot = \"${{ steps.flutter.outputs['CACHE-PATH'] }}\"\nWrite-Host \"PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE\"\nWrite-Host \"Flutter\
+        \ root: $flutterRoot\"\nRemove-Item -Force \"$flutterRoot\\bin\\cache\\engine-dart-sdk.stamp\" -ErrorAction SilentlyContinue\n& \"$flutterRoot\\bin\\internal\\\
+        update_dart_sdk.ps1\"\n# Confirm the Dart we ended up with is arm64 (\"on windows_arm64\"); fail loudly if not.\n$dartVer = & \"$flutterRoot\\bin\\dart.bat\"\
+        \ --version 2>&1 | Out-String\nWrite-Host $dartVer\nif ($dartVer -notmatch \"windows_arm64\") {\n  Write-Error \"Expected an arm64 Dart SDK but got: $dartVer\"\
+        \n  exit 1\n}\n& \"$flutterRoot\\bin\\flutter.bat\" precache --windows\n# Fail fast if precache pulled the wrong-arch Windows engine: an arm64 Dart should\n\
+        # fetch windows-arm64 engine artifacts. Bailing here saves the ~25min Rust build.\n$engineDir = \"$flutterRoot\\bin\\cache\\artifacts\\engine\"\nWrite-Host\
+        \ \"Engine artifacts present:\"\nGet-ChildItem $engineDir -Directory | Select-Object -ExpandProperty Name | Write-Host\nif (-not (Test-Path \"$engineDir\\\
+        windows-arm64-release\")) {\n  Write-Error \"Expected windows-arm64-release engine artifacts but they are missing (wrong-arch SDK).\"\n  exit 1\n}\n"
+    - name: Replace engine with rustdesk custom flutter engine
+      if: ${{ matrix.job.arch == 'x86_64' }}
+      run: 'flutter doctor -v
+
+        flutter precache --windows
+
+        Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+
+        # The `main` release is re-uploaded in place: a new engine needs its hash here.
+
+        if ((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash -ne ''ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e'') { throw ''windows-x64-release.zip:
+        SHA-256 mismatch'' }
+
+        Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+
+        mv -Force windows-x64-release/*  C:/hostedtoolcache/windows/flutter/stable-${{ env.FLUTTER_VERSION }}-x64/bin/cache/artifacts/engine/windows-x64-release/
+
+        '
+    - name: Patch flutter
+      if: ${{ matrix.job.arch == 'x86_64' }}
+      shell: bash
+      run: "cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))\ncd $(dirname $(dirname $(which flutter)))\n\
+        if [[ \"3.24.5\" == ${{env.FLUTTER_VERSION}} ]]; then\n  git apply flutter_3.24.4_dropdown_menu_enableFilter.diff\nfi\n"
+    - name: Patch RustDesk sources for Flutter 3.44 (arm64)
+      if: ${{ matrix.job.arch == 'aarch64' }}
+      shell: bash
+      run: bash .github/patches/apply_flutter_3.44_source_patches.sh
+    - name: Get Flutter packages (lockfile enforced)
+      working-directory: flutter
+      run: flutter pub get --enforce-lockfile
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+      with:
+        toolchain: ${{ env.SCITER_RUST_VERSION }}
+        targets: ${{ matrix.job.target }}
+        components: rustfmt
+    - name: Setup vcpkg with Github Actions binary cache
+      uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+      with:
+        vcpkgDirectory: C:\vcpkg
+        vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+        doNotCache: true
+    - name: Install vcpkg dependencies
+      env:
+        VCPKG_BINARY_SOURCES: clear
+        VCPKG_DEFAULT_HOST_TRIPLET: ${{ matrix.job.vcpkg-triplet }}
+      run: "if ! $VCPKG_ROOT/vcpkg \\\n  install \\\n  --triplet ${{ matrix.job.vcpkg-triplet }} \\\n  --x-install-root=\"$VCPKG_ROOT/installed\"; then\n  find \"\
+        ${VCPKG_ROOT}/\" -name \"*.log\" | while read -r _1; do\n    echo \"$_1:\"\n    echo \"======\"\n    cat \"$_1\"\n    echo \"======\"\n    echo \"\"\n  done\n\
+        \  exit 1\nfi\nhead -n 100 \"${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log\" || true\n"
+      shell: bash
+    - name: Set SODIUM_LIB_DIR (arm64)
+      if: ${{ matrix.job.arch == 'aarch64' }}
+      shell: bash
+      run: echo "SODIUM_LIB_DIR=$VCPKG_ROOT/installed/${{ matrix.job.vcpkg-triplet }}/lib" >> "$GITHUB_ENV"
+    - name: Build rustdesk
+      run: "# Windows: build RustDesk\n# --hwcodec is shared by all Windows targets; per-target extras (e.g. --vram) come from the matrix\npython3 .\\build.py --portable\
+        \ --flutter --skip-portable-pack --hwcodec ${{ matrix.job.build-args }}\nmv ./flutter/build/windows/${{ matrix.job.flutter-arch }}/runner/Release ./rustdesk\n\
+        \n# Download usbmmidd_v2.zip and extract it to ./rustdesk\nInvoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip\
+        \ -OutFile usbmmidd_v2.zip\nif ((Get-FileHash usbmmidd_v2.zip -Algorithm SHA256).Hash -ne '629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51')\
+        \ { throw 'usbmmidd_v2.zip: SHA-256 mismatch' }\nExpand-Archive usbmmidd_v2.zip -DestinationPath .\nRemove-Item -Path usbmmidd_v2\\Win32 -Recurse\nRemove-Item\
+        \ -Path \"usbmmidd_v2\\deviceinstaller64.exe\", \"usbmmidd_v2\\deviceinstaller.exe\", \"usbmmidd_v2\\usbmmidd.bat\"\nmv -Force .\\usbmmidd_v2 ./rustdesk\n\
+        \n# Download printer driver files and extract them to ./rustdesk\ntry {\n  Invoke-WebRequest -Uri https://github.com/rustdesk/hbb_common/releases/download/driver/rustdesk_printer_driver_v4-1.4.zip\
+        \ -OutFile rustdesk_printer_driver_v4-1.4.zip\n  Invoke-WebRequest -Uri https://github.com/rustdesk/hbb_common/releases/download/driver/printer_driver_adapter.zip\
+        \ -OutFile printer_driver_adapter.zip\n\n  # Check and move the files. The hashes live here, not in a sha256sums file from the\n  # same release, so replacing\
+        \ the release assets cannot also replace what they are checked against.\n  $checksum_driver = 'c4cf4d3b48c4d9079b243edc43bb1db03b076282bc259c9f49883e9db20fa8b5'\n\
+        \  $downloadsum_driver = Get-FileHash -Path rustdesk_printer_driver_v4-1.4.zip -Algorithm SHA256\n  $checksum_adapter = 'e90e5d52c8807b4c6293c78a52479338715e0bf396b1b34802777b8c452e6781'\n\
+        \  $downloadsum_adapter = Get-FileHash -Path printer_driver_adapter.zip -Algorithm SHA256\n  if ($checksum_driver -eq $downloadsum_driver.Hash -and $checksum_adapter\
+        \ -eq $downloadsum_adapter.Hash) {\n      Write-Output \"rustdesk_printer_driver_v4-1.4, checksums match, extract the file.\"\n      Expand-Archive rustdesk_printer_driver_v4-1.4.zip\
+        \ -DestinationPath .\n      mkdir ./rustdesk/drivers\n      mv -Force .\\rustdesk_printer_driver_v4-1.4 ./rustdesk/drivers/RustDeskPrinterDriver\n      Expand-Archive\
+        \ printer_driver_adapter.zip -DestinationPath .\n      mv -Force .\\printer_driver_adapter.dll ./rustdesk\n  } elseif ($checksum_driver -ne $downloadsum_driver.Hash)\
+        \ {\n      # `exit`, not `throw` or Write-Error: the catch below would swallow those and build without the driver.\n      Write-Output \"::error::rustdesk_printer_driver_v4-1.4.zip:\
+        \ SHA-256 mismatch\"\n      exit 1\n  } else {\n      Write-Output \"::error::printer_driver_adapter.zip: SHA-256 mismatch\"\n      exit 1\n  }\n} catch {\n\
+        \    Write-Host \"Ingore the printer driver error.\"\n}\n"
+    - name: find Runner.res
+      continue-on-error: true
+      shell: bash
+      run: "runner_res=$(find . -name \"Runner.res\");\nif [ \"$runner_res\" == \"\" ]; then\n  echo \"Runner.res: not found\";\nelse\n  echo \"Runner.res: $runner_res\"\
+        ;\n  cp $runner_res ./libs/portable/Runner.res;\n  echo \"list ./libs/portable/Runner.res\";\n  ls -l ./libs/portable/Runner.res;\nfi\n"
+    - name: Download RustDeskTempTopMostWindow artifacts
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: ${{ matrix.job.arch == 'aarch64' && 'topmostwindow-artifacts-ARM64' || 'topmostwindow-artifacts-x64' }}
+        path: ./rustdesk
+    - name: Build self-extracted executable
+      shell: bash
+      if: env.UPLOAD_ARTIFACT == 'true'
+      run: 'sed -i ''/dpiAware/d'' res/manifest.xml
+
+        pushd ./libs/portable
+
+        pip3 install -r requirements.txt
+
+        python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
+
+        popd
+
+        mkdir -p ./SignOutput
+
+        mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
+
+        '
+    - name: Package KK download
+      shell: bash
+      env:
+        BUILD_PACKAGE: ./SignOutput/rustdesk-1.5.5-x86_64.exe
+        SIGNED_PACKAGE: ''
+      run: python kk-overlay/client/package.py kk-remote-1.5.5-windows-x64.exe
+    - name: Upload KK package
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: kk-remote-windows-x64.exe
+        path: kk-artifact/
+        if-no-files-found: error
+        retention-days: 3
+  build-for-macOS:
+    name: ${{ matrix.job.target }}
+    runs-on: ${{ matrix.job.os }}
+    needs:
+    - generate-bridge
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+        - target: x86_64-apple-darwin
+          os: macos-26-intel
+          extra-build-args: ''
+          extra-cargo-features: ''
+          arch: x86_64
+          vcpkg-triplet: x64-osx
+        - target: aarch64-apple-darwin
+          os: macos-26
+          extra-build-args: --screencapturekit
+          extra-cargo-features: ',screencapturekit'
+          arch: aarch64
+          vcpkg-triplet: arm64-osx
+    steps:
+    - name: Checkout source code
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        persist-credentials: false
+        submodules: recursive
+        repository: rustdesk/rustdesk
+        ref: c8fcee54fa301850cbe22190e0c2dc38ba4f67bf
+    - name: Checkout KK branding
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: kk-overlay
+        persist-credentials: false
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: '3.12'
+    - name: Configure KK branding and servers
+      shell: bash
+      env:
+        RUSTDESK_SERVER_KEY: ${{ secrets.RUSTDESK_SERVER_KEY }}
+        RUSTDESK_ID_SERVER: ${{ secrets.RUSTDESK_ID_SERVER }}
+        RUSTDESK_RELAY_SERVER: ${{ secrets.RUSTDESK_RELAY_SERVER }}
+        RUSTDESK_API_URL: ${{ secrets.RUSTDESK_API_URL }}
+      run: 'python -m pip install Pillow==11.3.0
+
+        python kk-overlay/client/brand.py .
+
+        '
+    - name: Import the codesign cert
+      if: env.MACOS_P12_BASE64 != null
+      uses: apple-actions/import-codesign-certs@253ddeeac23f2bdad1646faac5c8c2832e800071
+      with:
+        p12-file-base64: ${{ secrets.MACOS_P12_BASE64 }}
+        p12-password: ${{ secrets.MACOS_P12_PASSWORD }}
+        keychain: rustdesk
+        keychain-password: ${{ secrets.MACOS_P12_PASSWORD }}
+    - name: Check sign and import sign key
+      if: env.MACOS_P12_BASE64 != null
+      run: 'security default-keychain -s rustdesk.keychain
+
+        security find-identity -v
+
+        '
+    - name: Import notarize key
+      if: env.MACOS_P12_BASE64 != null
+      uses: timheuer/base64-to-file@adaa40c0c581f276132199d4cf60afa07ce60eac
+      with:
+        fileName: rustdesk.json
+        fileDir: ${{ github.workspace }}
+        encodedString: ${{ secrets.MACOS_NOTARIZE_JSON }}
+    - name: Install rcodesign tool
+      if: env.MACOS_P12_BASE64 != null
+      shell: bash
+      run: 'pushd /tmp
+
+        wget https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.22.0/apple-codesign-0.22.0-macos-universal.tar.gz
+
+        echo "7031ee75ca2a55c558071701078517c05d959e012dd87833ac6b4a23c5ff52b9  apple-codesign-0.22.0-macos-universal.tar.gz" | shasum -a 256 -c -
+
+        tar -zxvf apple-codesign-0.22.0-macos-universal.tar.gz
+
+        mv apple-codesign-0.22.0-macos-universal/rcodesign /usr/local/bin
+
+        popd
+
+        '
+    - name: Install build runtime
+      run: "brew install llvm create-dmg\n# pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner\nif command\
+        \ -v pkg-config &>/dev/null; then\n    echo \"pkg-config is already installed\"\nelse\n    brew install pkg-config\nfi\n"
+    - name: Install NASM
+      run: '# Install NASM 2.16.x from official release.
+
+        # Do NOT use `brew install nasm` which installs NASM 3.x.
+
+        # NASM 3.x is a complete rewrite with incompatible CLI options and removed features.
+
+        # aom and other multimedia libraries require NASM 2.x for x86/x86_64 assembly.
+
+        wget https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+
+        echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+
+        unzip nasm-2.16.03-macosx.zip
+
+        sudo cp nasm-2.16.03/nasm /usr/local/bin/nasm
+
+        nasm --version
+
+        '
+    - name: Install flutter
+      uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+      with:
+        channel: stable
+        flutter-version: ${{ matrix.job.arch == 'aarch64' && env.FLUTTER_MACOS_ARM_VERSION || env.FLUTTER_VERSION }}
+    - name: Keep CocoaPods for Flutter 3.44 (arm64)
+      if: ${{ matrix.job.arch == 'aarch64' }}
+      run: flutter config --no-enable-swift-package-manager
+    - name: Patch flutter
+      if: ${{ matrix.job.arch == 'x86_64' }}
+      run: "cd $(dirname $(dirname $(which flutter)))\nif [[ \"3.24.5\" == ${{env.FLUTTER_VERSION}} ]]; then\n  git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff\n\
+        fi\n"
+    - name: Workaround for flutter issue
+      shell: bash
+      run: 'cd "$(dirname "$(which flutter)")"
+
+        # https://github.com/flutter/flutter/issues/133533
+
+        sed -i -e ''s/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g'' ../packages/flutter/lib/src/scheduler/binding.dart
+
+        grep -n ''_setFramesEnabledState(false);'' ../packages/flutter/lib/src/scheduler/binding.dart
+
+        '
+    - name: Patch RustDesk sources for Flutter 3.44 (arm64)
+      if: ${{ matrix.job.arch == 'aarch64' }}
+      shell: bash
+      run: 'brew install gnu-sed
+
+        export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+
+        bash .github/patches/apply_flutter_3.44_source_patches.sh
+
+        '
+    - name: Get Flutter packages (lockfile enforced)
+      working-directory: flutter
+      run: flutter pub get --enforce-lockfile
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+      with:
+        toolchain: ${{ env.MAC_RUST_VERSION }}
+        targets: ${{ matrix.job.target }}
+        components: rustfmt
+    - name: Restore bridge files
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: ${{ matrix.job.arch == 'aarch64' && 'bridge-artifact-flutter-3.44' || 'bridge-artifact' }}
+        path: ./
+    - name: Setup vcpkg with Github Actions binary cache
+      uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+      with:
+        vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+        doNotCache: true
+    - name: Install vcpkg dependencies
+      env:
+        VCPKG_BINARY_SOURCES: clear
+      run: "if ! $VCPKG_ROOT/vcpkg \\\n  install \\\n  --x-install-root=\"$VCPKG_ROOT/installed\"; then\n  find \"${VCPKG_ROOT}/\" -name \"*.log\" | while read -r\
+        \ _1; do\n    echo \"$_1:\"\n    echo \"======\"\n    cat \"$_1\"\n    echo \"======\"\n    echo \"\"\n  done\n  exit 1\nfi\nhead -n 100 \"${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{\
+        \ matrix.job.vcpkg-triplet }}-rel-out.log\" || true\n"
+    - name: Show version information (Rust, cargo, Clang)
+      shell: bash
+      run: 'clang --version || true
+
+        rustup -V
+
+        rustup toolchain list
+
+        rustup default
+
+        cargo -V
+
+        rustc -V
+
+        '
+    - name: Build rustdesk
+      run: "if [ \"${{ matrix.job.target }}\" = \"aarch64-apple-darwin\" ]; then\n  MIN_MACOS_VERSION=\"12.3\"\n  sed -i -e \"s/MACOSX_DEPLOYMENT_TARGET\\=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}/\"\
+        \ build.py\n  sed -i -e \"s/platform :osx, '.*'/platform :osx, '${MIN_MACOS_VERSION}'/\" flutter/macos/Podfile\n  sed -i -e \"s/osx_minimum_system_version\
+        \ = \\\"[0-9]*.[0-9]*\\\"/osx_minimum_system_version = \\\"${MIN_MACOS_VERSION}\\\"/\" Cargo.toml\n  sed -i -e \"s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET\
+        \ = ${MIN_MACOS_VERSION};/\" flutter/macos/Runner.xcodeproj/project.pbxproj\n  echo \"MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}\" >> \"$GITHUB_ENV\"\n\
+        fi\n./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.job.extra-build-args }}\n"
+    - name: create unsigned dmg
+      if: env.UPLOAD_ARTIFACT == 'true'
+      run: 'CREATE_DMG="$(command -v create-dmg)"
+
+        CREATE_DMG="$(readlink -f "$CREATE_DMG")"
+
+        sed -i -e ''s/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/'' "$CREATE_DMG"
+
+        create-dmg --icon "RustDesk.app" 200 190 --hide-extension "RustDesk.app" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}-${{ matrix.job.arch
+        }}.dmg ./flutter/build/macos/Build/Products/Release/RustDesk.app
+
+        '
+    - name: Codesign app and create signed dmg
+      if: env.MACOS_P12_BASE64 != null && env.UPLOAD_ARTIFACT == 'true'
+      run: "# Patch create-dmg to give more attempts to unmount image\nCREATE_DMG=\"$(command -v create-dmg)\"\nCREATE_DMG=\"$(readlink -f \"$CREATE_DMG\")\"\nsed\
+        \ -i -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' \"$CREATE_DMG\"\n# Unlock keychain\nsecurity default-keychain -s rustdesk.keychain\n\
+        security unlock-keychain -p ${{ secrets.MACOS_P12_PASSWORD }} rustdesk.keychain\n# start sign the rustdesk.app and dmg\nrm -rf *.dmg || true\n# the identity\
+        \ secret carries its own shell quoting, so expand it inline like the dmg codesign below\nbash ./.github/scripts/sign-macos-app.sh \\\n  ./flutter/build/macos/Build/Products/Release/RustDesk.app\
+        \ \\\n  ${{ secrets.MACOS_CODESIGN_IDENTITY }} \\\n  ./flutter/macos/Runner/Release.entitlements\nif [ \"$PUBLISH_UPDATE_METADATA\" = \"true\" ]; then\n \
+        \ reported_version=\"$(./flutter/build/macos/Build/Products/Release/RustDesk.app/Contents/MacOS/RustDesk --version)\"\n  if [ \"$reported_version\" != \"\
+        $VERSION\" ]; then\n    echo \"::error::RustDesk reports version '$reported_version', expected '$VERSION'\"\n    exit 1\n  fi\nfi\ncreate-dmg --icon \"RustDesk.app\"\
+        \ 200 190 --hide-extension \"RustDesk.app\" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}.dmg ./flutter/build/macos/Build/Products/Release/RustDesk.app\n\
+        codesign --force --options runtime -s ${{ secrets.MACOS_CODESIGN_IDENTITY }} --deep --strict rustdesk-${{ env.VERSION }}.dmg -vvv\n# notarize the rustdesk-${{\
+        \ env.VERSION }}.dmg\nrcodesign notary-submit --api-key-path ${{ github.workspace }}/rustdesk.json  --staple rustdesk-${{ env.VERSION }}.dmg\n"
+    - name: Rename rustdesk
+      if: env.UPLOAD_ARTIFACT == 'true'
+      shell: bash
+      env:
+        VERSION: ${{ env.VERSION }}
+        ARCH: ${{ matrix.job.arch }}
+      run: "if [ -f \"rustdesk-${VERSION}.dmg\" ]; then\n    mv \"rustdesk-${VERSION}.dmg\" \"rustdesk-${VERSION}-${ARCH}.dmg\"\nfi\ntest -f \"rustdesk-${VERSION}-${ARCH}.dmg\"\
+        \n"
+    - name: Package KK download
+      shell: bash
+      env:
+        BUILD_PACKAGE: rustdesk-1.5.5-${{ matrix.job.arch }}.dmg
+        SIGNED_PACKAGE: ''
+      run: python kk-overlay/client/package.py kk-remote-1.5.5-macos-${{ matrix.job.arch == 'aarch64' && 'apple-silicon' || 'intel' }}.dmg
+    - name: Upload KK package
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: kk-remote-macos-${{ matrix.job.arch == 'aarch64' && 'apple-silicon' || 'intel' }}.dmg
+        path: kk-artifact/
+        if-no-files-found: error
+        retention-days: 3
+  build-rustdesk-android:
+    needs:
+    - generate-bridge
+    name: build rustdesk android apk ${{ matrix.job.target }}
+    runs-on: ${{ matrix.job.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+        - arch: aarch64
+          target: aarch64-linux-android
+          os: ubuntu-24.04
+          reltype: release
+          suffix: ''
+        - arch: armv7
+          target: armv7-linux-androideabi
+          os: ubuntu-24.04
+          reltype: release
+          suffix: ''
+        - arch: x86_64
+          target: x86_64-linux-android
+          os: ubuntu-24.04
+          reltype: release
+          suffix: ''
+    steps:
+    - name: Free Disk Space (Ubuntu)
+      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+      with:
+        tool-cache: false
+        android: false
+        dotnet: true
+        haskell: true
+        large-packages: false
+        docker-images: true
+        swap-storage: false
+    - name: Install dependencies
+      run: "sudo apt-get update\nsudo apt-get install -y \\\n     clang \\\n     cmake \\\n     curl \\\n     gcc-multilib \\\n     git \\\n     g++ \\\n     g++-multilib\
+        \ \\\n     libayatana-appindicator3-dev \\\n     libasound2-dev \\\n     libc6-dev \\\n     libclang-dev \\\n     libunwind-dev \\\n     libgstreamer1.0-dev\
+        \ \\\n     libgstreamer-plugins-base1.0-dev \\\n     libgtk-3-dev \\\n     libpulse-dev \\\n     libva-dev \\\n     libxcb-randr0-dev \\\n     libxcb-shape0-dev\
+        \ \\\n     libxcb-xfixes0-dev \\\n     libxdo-dev \\\n     libxfixes-dev \\\n     llvm-dev \\\n     nasm \\\n     ninja-build \\\n     openjdk-17-jdk-headless\
+        \ \\\n     pkg-config \\\n     tree \\\n     wget\n"
+    - name: Checkout source code
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        persist-credentials: false
+        submodules: recursive
+        repository: rustdesk/rustdesk
+        ref: c8fcee54fa301850cbe22190e0c2dc38ba4f67bf
+    - name: Checkout KK branding
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: kk-overlay
+        persist-credentials: false
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: '3.12'
+    - name: Configure KK branding and servers
+      shell: bash
+      env:
+        RUSTDESK_SERVER_KEY: ${{ secrets.RUSTDESK_SERVER_KEY }}
+        RUSTDESK_ID_SERVER: ${{ secrets.RUSTDESK_ID_SERVER }}
+        RUSTDESK_RELAY_SERVER: ${{ secrets.RUSTDESK_RELAY_SERVER }}
+        RUSTDESK_API_URL: ${{ secrets.RUSTDESK_API_URL }}
+      run: 'python -m pip install Pillow==11.3.0
+
+        python kk-overlay/client/brand.py .
+
+        '
+    - name: Check JNI natives are in ffi.FFI
+      shell: bash
+      run: "bad=0\ngrep -rnE --include='*.rs' 'fn Java_' src libs | grep -v 'fn Java_ffi_FFI_' && bad=1\ngrep -rl --include='*.kt' 'external fun' flutter/android\
+        \ \\\n  | grep -vx 'flutter/android/app/src/main/kotlin/ffi.kt' && bad=1\ngrep -rn --include='*.rs' 'com/carriez' src libs && bad=1\nif [ \"$bad\" = 1 ];\
+        \ then\n  echo \"::error::Declare Android natives in ffi.FFI, export them as Java_ffi_FFI_*, and do not look up app classes by name (see AGENTS.md)\"\n  exit\
+        \ 1\nfi\n"
+    - name: Install flutter
+      uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+      with:
+        channel: stable
+        flutter-version: ${{ env.ANDROID_FLUTTER_VERSION }}
+    - name: Patch flutter
+      run: "cd $(dirname $(dirname $(which flutter)))\nif [[ \"3.24.5\" == ${{env.ANDROID_FLUTTER_VERSION}} ]]; then\n  git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff\n\
+        fi\n"
+    - name: Get Flutter packages (lockfile enforced)
+      working-directory: flutter
+      run: flutter pub get --enforce-lockfile
+    - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+      id: setup-ndk
+      with:
+        ndk-version: ${{ env.NDK_VERSION }}
+        add-to-path: true
+    - name: Setup vcpkg with Github Actions binary cache
+      uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+      with:
+        vcpkgDirectory: /opt/artifacts/vcpkg
+        vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+        doNotCache: true
+    - name: Install vcpkg dependencies
+      env:
+        VCPKG_BINARY_SOURCES: clear
+      run: "case ${{ matrix.job.target }} in\n  aarch64-linux-android)\n    ANDROID_TARGET=arm64-v8a\n  ;;\n  armv7-linux-androideabi)\n    ANDROID_TARGET=armeabi-v7a\n\
+        \  ;;\n  x86_64-linux-android)\n    ANDROID_TARGET=x86_64\n  ;;\n  i686-linux-android)\n    ANDROID_TARGET=x86\n  ;;\nesac\nif ! ./flutter/build_android_deps.sh\
+        \ \"${ANDROID_TARGET}\"; then\n  find \"${VCPKG_ROOT}/\" -name \"*.log\" | while read -r _1; do\n    echo \"$_1:\"\n    echo \"======\"\n    cat \"$_1\"\n\
+        \    echo \"======\"\n    echo \"\"\n  done\n  exit 1\nfi\n"
+      shell: bash
+    - name: Restore bridge files
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: bridge-artifact
+        path: ./
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+      with:
+        toolchain: ${{ env.RUST_VERSION }}
+        components: rustfmt
+    - name: Build rustdesk lib
+      env:
+        ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+      run: "rustup target add ${{ matrix.job.target }}\ncargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked\ncase ${{ matrix.job.target }} in\n\
+        \  aarch64-linux-android)\n    ./flutter/ndk_arm64.sh\n    mkdir -p ./flutter/android/app/src/main/jniLibs/arm64-v8a\n    cp ./target/${{ matrix.job.target\
+        \ }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so\n  ;;\n  armv7-linux-androideabi)\n    ./flutter/ndk_arm.sh\n\
+        \    mkdir -p ./flutter/android/app/src/main/jniLibs/armeabi-v7a\n    cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/librustdesk.so\n\
+        \  ;;\n  x86_64-linux-android)\n    ./flutter/ndk_x64.sh\n    mkdir -p ./flutter/android/app/src/main/jniLibs/x86_64\n    cp ./target/${{ matrix.job.target\
+        \ }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/x86_64/librustdesk.so\n  ;;\n  i686-linux-android)\n    ./flutter/ndk_x86.sh\n    mkdir\
+        \ -p ./flutter/android/app/src/main/jniLibs/x86\n    cp ./target/${{ matrix.job.target }}/release/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/x86/librustdesk.so\n\
+        \  ;;\nesac\n"
+    - name: Upload Rustdesk library to Artifacts
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: librustdesk.so.${{ matrix.job.target }}
+        path: ./target/${{ matrix.job.target }}/release/liblibrustdesk.so
+  build-rustdesk-android-universal:
+    needs:
+    - build-rustdesk-android
+    name: build rustdesk android universal apk
+    runs-on: ubuntu-24.04
+    env:
+      reltype: release
+      x86_target: ''
+      suffix: ''
+    steps:
+    - name: Free Disk Space (Ubuntu)
+      uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+      with:
+        tool-cache: false
+        android: false
+        dotnet: true
+        haskell: true
+        large-packages: false
+        docker-images: true
+        swap-storage: false
+    - name: Install dependencies
+      run: "sudo apt-get update\nsudo apt-get install -y \\\n     clang \\\n     cmake \\\n     curl \\\n     gcc-multilib \\\n     git \\\n     g++ \\\n     g++-multilib\
+        \ \\\n     libayatana-appindicator3-dev \\\n     libasound2-dev \\\n     libc6-dev \\\n     libclang-dev \\\n     libunwind-dev \\\n     libgstreamer1.0-dev\
+        \ \\\n     libgstreamer-plugins-base1.0-dev \\\n     libgtk-3-dev \\\n     libpulse-dev \\\n     libva-dev \\\n     libxcb-randr0-dev \\\n     libxcb-shape0-dev\
+        \ \\\n     libxcb-xfixes0-dev \\\n     libxdo-dev \\\n     libxfixes-dev \\\n     llvm-dev \\\n     nasm \\\n     ninja-build \\\n     openjdk-17-jdk-headless\
+        \ \\\n     pkg-config \\\n     tree \\\n     wget\n"
+    - name: Checkout source code
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        persist-credentials: false
+        submodules: recursive
+        repository: rustdesk/rustdesk
+        ref: c8fcee54fa301850cbe22190e0c2dc38ba4f67bf
+    - name: Checkout KK branding
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      with:
+        path: kk-overlay
+        persist-credentials: false
+    - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      with:
+        python-version: '3.12'
+    - name: Configure KK branding and servers
+      shell: bash
+      env:
+        RUSTDESK_SERVER_KEY: ${{ secrets.RUSTDESK_SERVER_KEY }}
+        RUSTDESK_ID_SERVER: ${{ secrets.RUSTDESK_ID_SERVER }}
+        RUSTDESK_RELAY_SERVER: ${{ secrets.RUSTDESK_RELAY_SERVER }}
+        RUSTDESK_API_URL: ${{ secrets.RUSTDESK_API_URL }}
+      run: 'python -m pip install Pillow==11.3.0
+
+        python kk-overlay/client/brand.py .
+
+        '
+    - name: Install flutter
+      uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+      with:
+        channel: stable
+        flutter-version: ${{ env.ANDROID_FLUTTER_VERSION }}
+    - name: Patch flutter
+      run: "cd $(dirname $(dirname $(which flutter)))\nif [[ \"3.24.5\" == ${{env.ANDROID_FLUTTER_VERSION}} ]]; then\n  git apply ${{ github.workspace }}/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff\n\
+        fi\n"
+    - name: Get Flutter packages (lockfile enforced)
+      working-directory: flutter
+      run: flutter pub get --enforce-lockfile
+    - name: Restore bridge files
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: bridge-artifact
+        path: ./
+    - name: Download Rustdesk library from Artifacts
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: librustdesk.so.aarch64-linux-android
+        path: ./flutter/android/app/src/main/jniLibs/arm64-v8a
+    - name: Download Rustdesk library from Artifacts
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: librustdesk.so.armv7-linux-androideabi
+        path: ./flutter/android/app/src/main/jniLibs/armeabi-v7a
+    - name: Download Rustdesk library from Artifacts
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: librustdesk.so.x86_64-linux-android
+        path: ./flutter/android/app/src/main/jniLibs/x86_64
+    - name: Download Rustdesk library from Artifacts
+      if: ${{ env.reltype == 'debug' }}
+      uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+      with:
+        name: librustdesk.so.i686-linux-android
+        path: ./flutter/android/app/src/main/jniLibs/x86
+    - name: Build rustdesk
+      shell: bash
+      env:
+        JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+      run: "export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH\n# Increase Gradle JVM memory for CI builds\nsed -i \"s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g\"\
+        \ ./flutter/android/gradle.properties\n# temporary use debug sign config\nsed -i \"s/signingConfigs.release/signingConfigs.debug/g\" ./flutter/android/app/build.gradle\n\
+        mv ./flutter/android/app/src/main/jniLibs/arm64-v8a/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so\ncp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so\
+        \ ./flutter/android/app/src/main/jniLibs/arm64-v8a/\nmv ./flutter/android/app/src/main/jniLibs/armeabi-v7a/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/librustdesk.so\n\
+        cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/\n\
+        mv ./flutter/android/app/src/main/jniLibs/x86_64/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/x86_64/librustdesk.so\ncp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so\
+        \ ./flutter/android/app/src/main/jniLibs/x86_64/\nif [ \"${{ env.reltype }}\" = \"debug\" ]; then\n  mv ./flutter/android/app/src/main/jniLibs/x86/liblibrustdesk.so\
+        \ ./flutter/android/app/src/main/jniLibs/x86/librustdesk.so\n  cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/i686-linux-android/libc++_shared.so\
+        \ ./flutter/android/app/src/main/jniLibs/x86/\nfi\n# build flutter\npushd flutter\nflutter build apk \"--${{ env.reltype }}\" --target-platform android-arm64,android-arm,android-x64${{\
+        \ env.x86_target }}\npopd\nmkdir -p signed-apk\nmv ./flutter/build/app/outputs/flutter-apk/app-${{ env.reltype }}.apk signed-apk/rustdesk-${{ env.VERSION\
+        \ }}-universal${{ env.suffix }}.apk\n"
+    - name: Setup sign tool version variable
+      shell: bash
+      run: 'BUILD_TOOL_VERSION=$(ls /usr/local/lib/android/sdk/build-tools/ | tail -n 1)
+
+        echo "ANDROID_SIGN_TOOL_VERSION=$BUILD_TOOL_VERSION" >> $GITHUB_ENV
+
+        echo Last build tool version is: $BUILD_TOOL_VERSION
+
+        '
+    - uses: r0adkll/sign-android-release@349ebdef58775b1e0d8099458af0816dc79b6407
+      name: Sign app APK
+      if: env.ANDROID_SIGNING_KEY != null
+      id: sign-rustdesk
+      with:
+        releaseDirectory: ./signed-apk
+        signingKeyBase64: ${{ secrets.ANDROID_SIGNING_KEY }}
+        alias: ${{ secrets.ANDROID_ALIAS }}
+        keyStorePassword: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+        keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      env:
+        BUILD_TOOLS_VERSION: ${{ env.ANDROID_SIGN_TOOL_VERSION }}
+    - name: Package KK download
+      shell: bash
+      env:
+        BUILD_PACKAGE: signed-apk/rustdesk-1.5.5-universal.apk
+        SIGNED_PACKAGE: ${{ steps.sign-rustdesk.outputs.signedReleaseFile }}
+      run: python kk-overlay/client/package.py kk-remote-1.5.5-android-universal.apk
+    - name: Upload KK package
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: kk-remote-android-universal.apk
+        path: kk-artifact/
+        if-no-files-found: error
+        retention-days: 3
