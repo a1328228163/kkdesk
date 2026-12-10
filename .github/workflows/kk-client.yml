@@ -6,7 +6,11 @@ name: Build KK Remote clients
       edition:
         description: Client build to run
         type: choice
-        options: [standard, windows-lite, windows-standard]
+        options:
+        - standard
+        - windows-lite
+        - windows-standard
+        - android
         default: standard
 permissions:
   contents: read
@@ -56,6 +60,7 @@ jobs:
       configuration: Release
       platform: ${{ matrix.job.platform }}
       target_version: Windows10
+    if: ${{ inputs.edition != 'android' }}
   build-for-windows-flutter:
     name: ${{ matrix.job.target }}
     needs:
@@ -95,9 +100,11 @@ jobs:
         RUSTDESK_ID_SERVER: ${{ secrets.RUSTDESK_ID_SERVER }}
         RUSTDESK_RELAY_SERVER: ${{ secrets.RUSTDESK_RELAY_SERVER }}
         RUSTDESK_API_URL: ${{ secrets.RUSTDESK_API_URL }}
-      run: |
-        python -m pip install Pillow==11.3.0
-        python kk-overlay/client/brand.py . ${{ inputs.edition == 'windows-lite' && '--lite' || '' }}
+      run: 'python -m pip install Pillow==11.3.0
+
+        python kk-overlay/client/brand.py . ${{ inputs.edition == ''windows-lite'' && ''--lite'' || '''' }}
+
+        '
     - name: Restore bridge files
       uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
       with:
@@ -210,27 +217,18 @@ jobs:
     - name: Build self-extracted executable
       shell: bash
       if: env.UPLOAD_ARTIFACT == 'true'
+      run: "sed -i '/dpiAware/d' res/manifest.xml\nexe=rustdesk.exe\nif [[ \"$KK_EDITION\" == \"windows-lite\" ]]; then\n  exe=kkremotelite.exe\n  mv \"./rustdesk/rustdesk.exe\"\
+        \ \"./rustdesk/$exe\"\nfi\npushd ./libs/portable\npip3 install -r requirements.txt\npython3 ./generate.py -f ../../rustdesk/ -o . -e \"../../rustdesk/$exe\"\
+        \npopd\nmkdir -p ./SignOutput\nmv ./target/release/rustdesk-portable-packer.exe ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe\n"
       env:
         KK_EDITION: ${{ inputs.edition }}
-      run: |
-        sed -i '/dpiAware/d' res/manifest.xml
-        exe=rustdesk.exe
-        if [[ "$KK_EDITION" == "windows-lite" ]]; then
-          exe=kkremotelite.exe
-          mv "./rustdesk/rustdesk.exe" "./rustdesk/$exe"
-        fi
-        pushd ./libs/portable
-        pip3 install -r requirements.txt
-        python3 ./generate.py -f ../../rustdesk/ -o . -e "../../rustdesk/$exe"
-        popd
-        mkdir -p ./SignOutput
-        mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
     - name: Package KK download
       shell: bash
       env:
         BUILD_PACKAGE: ./SignOutput/rustdesk-1.5.5-x86_64.exe
         SIGNED_PACKAGE: ''
-      run: python kk-overlay/client/package.py kk-remote-${{ inputs.edition == 'windows-standard' && '1.5.5-kk2' || '1.5.5' }}-windows-x64${{ inputs.edition == 'windows-lite' && '-lite' || '' }}.exe
+      run: python kk-overlay/client/package.py kk-remote-${{ inputs.edition == 'windows-standard' && '1.5.5-kk2' || '1.5.5' }}-windows-x64${{ inputs.edition == 'windows-lite'
+        && '-lite' || '' }}.exe
     - name: Upload KK package
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
@@ -238,8 +236,8 @@ jobs:
         path: kk-artifact/
         if-no-files-found: error
         retention-days: 3
+    if: ${{ inputs.edition != 'android' }}
   build-for-macOS:
-    if: ${{ inputs.edition == 'standard' }}
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs:
@@ -484,8 +482,8 @@ jobs:
         path: kk-artifact/
         if-no-files-found: error
         retention-days: 3
-  build-rustdesk-android:
     if: ${{ inputs.edition == 'standard' }}
+  build-rustdesk-android:
     needs:
     - generate-bridge
     name: build rustdesk android apk ${{ matrix.job.target }}
@@ -616,8 +614,8 @@ jobs:
       with:
         name: librustdesk.so.${{ matrix.job.target }}
         path: ./target/${{ matrix.job.target }}/release/liblibrustdesk.so
+    if: ${{ inputs.edition == 'standard' || inputs.edition == 'android' }}
   build-rustdesk-android-universal:
-    if: ${{ inputs.edition == 'standard' }}
     needs:
     - build-rustdesk-android
     name: build rustdesk android universal apk
@@ -726,9 +724,9 @@ jobs:
         mv ./flutter/android/app/src/main/jniLibs/x86_64/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/x86_64/librustdesk.so\ncp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so\
         \ ./flutter/android/app/src/main/jniLibs/x86_64/\nif [ \"${{ env.reltype }}\" = \"debug\" ]; then\n  mv ./flutter/android/app/src/main/jniLibs/x86/liblibrustdesk.so\
         \ ./flutter/android/app/src/main/jniLibs/x86/librustdesk.so\n  cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/i686-linux-android/libc++_shared.so\
-        \ ./flutter/android/app/src/main/jniLibs/x86/\nfi\n# build flutter\npushd flutter\nflutter build apk \"--${{ env.reltype }}\" --target-platform android-arm64,android-arm,android-x64${{\
-        \ env.x86_target }}\npopd\nmkdir -p signed-apk\nmv ./flutter/build/app/outputs/flutter-apk/app-${{ env.reltype }}.apk signed-apk/rustdesk-${{ env.VERSION\
-        \ }}-universal${{ env.suffix }}.apk\n"
+        \ ./flutter/android/app/src/main/jniLibs/x86/\nfi\n# build flutter\npushd flutter\nflutter build apk --build-name=1.5.5-kk2 --build-number=74 \"--${{ env.reltype\
+        \ }}\" --target-platform android-arm64,android-arm,android-x64${{ env.x86_target }}\npopd\nmkdir -p signed-apk\nmv ./flutter/build/app/outputs/flutter-apk/app-${{\
+        \ env.reltype }}.apk signed-apk/rustdesk-${{ env.VERSION }}-universal${{ env.suffix }}.apk\n"
     - name: Setup sign tool version variable
       shell: bash
       run: 'BUILD_TOOL_VERSION=$(ls /usr/local/lib/android/sdk/build-tools/ | tail -n 1)
@@ -755,7 +753,7 @@ jobs:
       env:
         BUILD_PACKAGE: signed-apk/rustdesk-1.5.5-universal.apk
         SIGNED_PACKAGE: ${{ steps.sign-rustdesk.outputs.signedReleaseFile }}
-      run: python kk-overlay/client/package.py kk-remote-1.5.5-android-universal.apk
+      run: python kk-overlay/client/package.py kk-remote-1.5.5-kk2-android-universal.apk
     - name: Upload KK package
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
@@ -763,3 +761,4 @@ jobs:
         path: kk-artifact/
         if-no-files-found: error
         retention-days: 3
+    if: ${{ inputs.edition == 'standard' || inputs.edition == 'android' }}

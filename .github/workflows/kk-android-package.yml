@@ -141,9 +141,9 @@ jobs:
         mv ./flutter/android/app/src/main/jniLibs/x86_64/liblibrustdesk.so ./flutter/android/app/src/main/jniLibs/x86_64/librustdesk.so\ncp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so\
         \ ./flutter/android/app/src/main/jniLibs/x86_64/\nif [ \"${{ env.reltype }}\" = \"debug\" ]; then\n  mv ./flutter/android/app/src/main/jniLibs/x86/liblibrustdesk.so\
         \ ./flutter/android/app/src/main/jniLibs/x86/librustdesk.so\n  cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/i686-linux-android/libc++_shared.so\
-        \ ./flutter/android/app/src/main/jniLibs/x86/\nfi\n# build flutter\npushd flutter\nflutter build apk \"--${{ env.reltype }}\" --target-platform android-arm64,android-arm,android-x64${{\
-        \ env.x86_target }}\npopd\nmkdir -p signed-apk\nmv ./flutter/build/app/outputs/flutter-apk/app-${{ env.reltype }}.apk signed-apk/rustdesk-${{ env.VERSION\
-        \ }}-universal${{ env.suffix }}.apk\n"
+        \ ./flutter/android/app/src/main/jniLibs/x86/\nfi\n# build flutter\npushd flutter\nflutter build apk --build-name=1.5.5-kk2 --build-number=74 \"--${{ env.reltype\
+        \ }}\" --target-platform android-arm64,android-arm,android-x64${{ env.x86_target }}\npopd\nmkdir -p signed-apk\nmv ./flutter/build/app/outputs/flutter-apk/app-${{\
+        \ env.reltype }}.apk signed-apk/rustdesk-${{ env.VERSION }}-universal${{ env.suffix }}.apk\n"
     - name: Setup sign tool version variable
       shell: bash
       run: 'BUILD_TOOL_VERSION=$(ls /usr/local/lib/android/sdk/build-tools/ | tail -n 1)
@@ -170,7 +170,7 @@ jobs:
       env:
         BUILD_PACKAGE: signed-apk/rustdesk-1.5.5-universal.apk
         SIGNED_PACKAGE: ${{ steps.sign-rustdesk.outputs.signedReleaseFile }}
-      run: python kk-overlay/client/package.py kk-remote-1.5.5-android-universal.apk
+      run: python kk-overlay/client/package.py kk-remote-1.5.5-kk2-android-universal.apk
     - name: Upload KK package
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
@@ -178,3 +178,4 @@ jobs:
         path: kk-artifact/
         if-no-files-found: error
         retention-days: 3
+    if: ${{ inputs.edition == 'standard' || inputs.edition == 'android' }}

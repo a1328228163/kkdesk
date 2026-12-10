@@ -58,10 +58,11 @@ def branding_steps():
 
 
 def artifact(platform, source, signed_source=''):
+    release = '1.5.5-kk2' if platform == 'android-universal.apk' else '1.5.5'
     return [
         {'name': 'Package KK download', 'shell': 'bash',
          'env': {'BUILD_PACKAGE': source, 'SIGNED_PACKAGE': signed_source},
-         'run': f'python kk-overlay/client/package.py kk-remote-1.5.5-{platform}'},
+         'run': f'python kk-overlay/client/package.py kk-remote-{release}-{platform}'},
         {'name': 'Upload KK package', 'uses': UPLOAD,
          'with': {'name': f'kk-remote-{platform}', 'path': 'kk-artifact/', 'if-no-files-found': 'error', 'retention-days': 3}},
     ]
@@ -84,7 +85,10 @@ def apply_windows_editions(jobs):
                 'pushd ./libs/portable\n',
             ).replace('../../rustdesk/rustdesk.exe', '"../../rustdesk/$exe"')
     for name in JOBS[3:]:
-        jobs[name]['if'] = "${{ inputs.edition == 'standard' }}"
+        jobs[name]['if'] = "${{ inputs.edition == 'standard' || inputs.edition == 'android' }}"
+    jobs['build-for-macOS']['if'] = "${{ inputs.edition == 'standard' }}"
+    for name in JOBS[1:3]:
+        jobs[name]['if'] = "${{ inputs.edition != 'android' }}"
     package, upload = windows['steps'][-2:]
     package['run'] = f'python kk-overlay/client/package.py kk-remote-{WINDOWS_RELEASE}-windows-x64{WINDOWS_SUFFIX}.exe'
     upload['with']['name'] = f'kk-remote-windows-x64{WINDOWS_SUFFIX}.exe'
@@ -186,6 +190,9 @@ def build_workflow(document):
                 step['env']['VCPKG_BINARY_SOURCES'] = 'clear'
             if name == universal and step_name == 'Build rustdesk':
                 steps.append(android_maven_mirror())
+                step['run'] = step['run'].replace(
+                    'flutter build apk ', 'flutter build apk --build-name=1.5.5-kk2 --build-number=74 ', 1
+                )
             steps.append(step)
             if step.get('uses', '').startswith('actions/checkout@'):
                 checkout_source(step)
@@ -211,7 +218,7 @@ def build_workflow(document):
     trigger = {'workflow_dispatch': {'inputs': {'edition': {
         'description': 'Client build to run',
         'type': 'choice',
-        'options': ['standard', 'windows-lite', 'windows-standard'],
+        'options': ['standard', 'windows-lite', 'windows-standard', 'android'],
         'default': 'standard',
     }}}}
     return {'name': 'Build KK Remote clients', 'on': trigger,

@@ -164,6 +164,44 @@ def patch_text(root, settings, lite=False):
             ("                  child: Text('rustdesk.com',", "                  child: Text('auto-pe.com',"),
             ("\n              child: Text('rustdesk.com',", "\n              child: Text('auto-pe.com',"),
         ],
+        "flutter/lib/mobile/pages/remote_page.dart": [
+            (
+                "final initText = '1' * 1024;",
+                "part 'kk_remote_controls.dart';\n\nfinal initText = '1' * 1024;",
+            ),
+            (
+                "    HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);",
+                "    if (isAndroid) {\n"
+                "      unawaited(SystemChrome.setPreferredOrientations([]));\n"
+                "    }\n"
+                "    HardwareKeyboard.instance.removeHandler(_handleLocalKeyEvent);",
+            ),
+            (
+                "    final showActionButton = !_showBar || keyboardIsVisible || _showGestureHelp;",
+                "    final model = context.watch<FfiModel>();\n"
+                "    final customControls = isAndroid && model.pi.displays.isNotEmpty;\n"
+                "    final sideControls = customControls &&\n"
+                "        MediaQuery.orientationOf(context) == Orientation.landscape;\n"
+                "    final showActionButton = !_showBar || keyboardIsVisible || _showGestureHelp;",
+            ),
+            (
+                "                  _bottomWidget(),",
+                "                  if (_showGestureHelp || !customControls)\n"
+                "                    _bottomWidget()\n"
+                "                  else if (!sideControls && _showBar && !keyboardIsVisible)\n"
+                "                    _kkToolbar(vertical: false),",
+            ),
+            (
+                "          body: Obx(\n",
+                "          body: _kkSessionBody(\n"
+                "            showRail: sideControls && _showBar && !keyboardIsVisible && !_showGestureHelp,\n"
+                "            body: Obx(\n",
+            ),
+            (
+                "          )),\n    );\n  }\n\n  bool _handleLocalKeyEvent",
+                "          )),\n    ));\n  }\n\n  bool _handleLocalKeyEvent",
+            ),
+        ],
         "flutter/windows/runner/main.cpp": [
             ('std::wstring app_name = L"RustDesk";',
              'std::wstring app_name = L"' + name.encode("unicode_escape").decode("ascii") + '";'),
@@ -191,6 +229,24 @@ def patch_text(root, settings, lite=False):
             ('applicationId "com.carriez.flutter_hbb"', 'applicationId "com.autope.kkremote"'),
         ],
     }
+    if (settings["custom-rendezvous-server"] in ("182.42.125.227", "182.42.125.227:21116")
+            and api_url == "https://oa.auto-pe.com/kk-remote"):
+        edits["src/client.rs"] = [
+            (
+                "        // Same relay gate as the v6 socket below:",
+                "        // The KK OSS rendezvous server has no account-token handshake.\n"
+                "        // Keep the API login and the authenticated peer handshake intact.\n"
+                "        let token = if cfg!(target_os = \"android\")\n"
+                "            && other_server.is_empty()\n"
+                '            && rendezvous_server == "182.42.125.227:21116"\n'
+                "        {\n"
+                '            ""\n'
+                "        } else {\n"
+                "            token\n"
+                "        };\n\n"
+                "        // Same relay gate as the v6 socket below:",
+            ),
+        ]
     if lite:
         edits['libs/hbb_common/src/config.rs'] = [
             ('pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());',
@@ -219,6 +275,9 @@ def patch_text(root, settings, lite=False):
         staged[path] = source.replace("\n", newline).encode("utf-8")
     for path, content in staged.items():
         path.write_bytes(content)
+    (root / "flutter/lib/mobile/pages/kk_remote_controls.dart").write_bytes(
+        Path(__file__).with_name("kk_remote_controls.dart").read_bytes()
+    )
 
     lite_settings = ''
     if lite:
